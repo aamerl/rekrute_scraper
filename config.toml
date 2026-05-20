@@ -1,0 +1,17 @@
+[scraper]
+output_file = "offers.json"
+keywords = ["python", "data+engineer", "tech+lead", "devops", "big+data", "kafka", "spark", "développeur+senior", "rust"]
+
+[filter]
+profile_keywords = ["data engineer", "data scientist", "tech lead", "lead data", "spark", "kafka", "devops", "gcp", "kubernetes", "rust", "backend python", "développeur python", "dev senior"]
+valid_experience = ["Confirmé (5 à 10 ans)", "Expert (10 à 20 ans)"]
+
+[ai]
+model = "gemma3:4b"
+cv_summary = """
+Lhoussaine — 8 ans d'expérience
+Tech Lead / Data Engineer chez Criteo (scraping web massif, GCP, BigQuery, Kubernetes)
+Ex: Equans (Palantir Foundry, Spark), Chantiers de l'Atlantique (Flink, Kafka, temps réel)
+Stack: Python (expert), Spark, Flink, Kafka, Airflow, GCP, BigQuery, Kubernetes, Docker, Django
+Formation: INPT + INSA Rennes (ingénieur)
+Cherche: Data Engineer / Tech Lead / Dev Senior Python au Maroc"""
