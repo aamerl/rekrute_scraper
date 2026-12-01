@@ -77,10 +77,12 @@ force_rescore = false
 
 ## Workflow de candidature
 
-1. `cargo run --release` → génère `offers.json` et `shortlist.md`
-2. Ouvre `shortlist.md` : offres triées par score, avec points forts, points à préparer et une accroche prête à adapter
-3. Après avoir postulé, passe `"status": "applied"` sur l'offre dans `offers.json` (ou `ignored` pour la masquer)
-4. Les exécutions suivantes ne scorent que les nouvelles offres (ou toutes si `cv.txt` change)
+1. `cargo run --release` → scrape, évalue et génère `offers.json` + `shortlist.md`
+2. `cargo run --release -- serve` → ouvre http://127.0.0.1:3000 (port au choix : `-- serve 8080`)
+   - offres triées par score, recherche, filtres (statut, score minimal, offres expirées)
+   - détails de l'évaluation et accroche copiable en un clic
+   - statut de candidature modifiable directement (enregistré dans `offers.json`)
+3. Les exécutions suivantes ne scorent que les nouvelles offres (ou toutes si `cv.txt` change)
 
 ## Structure du projet
 
@@ -93,9 +95,12 @@ src/
 ├── filter.rs      # Filtrage par profil
 ├── ai.rs          # Scoring structuré avec Ollama
 ├── report.rs      # Shortlist Markdown
+├── web.rs         # Interface web locale (axum)
 ├── storage.rs     # Persistance JSON
 ├── stats.rs       # Métriques de performance
 └── logger.rs      # Logs (tracing)
+static/
+└── index.html     # Page de l'interface web (embarquée dans le binaire)
 ```
 
 ## Exemple de sortie

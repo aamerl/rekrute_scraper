@@ -8,6 +8,7 @@ mod parser;
 mod report;
 mod stats;
 mod storage;
+mod web;
 
 use models::JobOffer;
 use std::collections::{HashMap, HashSet};
@@ -22,6 +23,14 @@ async fn main() {
         Some(c) => c,
         None => return,
     };
+    // `cargo run -- serve [port]` → interface web au lieu du scraping
+    let args: Vec<String> = std::env::args().collect();
+    if args.get(1).map(String::as_str) == Some("serve") {
+        let port = args.get(2).and_then(|p| p.parse().ok()).unwrap_or(3000);
+        web::serve(config.scraper.output_file.clone(), port).await;
+        return;
+    }
+
     let cv = match config.ai.cv_text() {
         Some(cv) => cv,
         None => return,
@@ -140,6 +149,18 @@ async fn main() {
         o
     }));
     all_known.sort_by(|a, b| b.active.cmp(&a.active).then(b.score().cmp(&a.score())));
+
+    // Reprendre les statuts modifiés (ex : via l'interface web) pendant l'exécution
+    let latest_status: HashMap<String, models::ApplicationStatus> =
+        storage::load(&config.scraper.output_file)
+            .into_iter()
+            .map(|o| (o.url, o.status))
+            .collect();
+    for offer in &mut all_known {
+        if let Some(status) = latest_status.get(&offer.url) {
+            offer.status = *status;
+        }
+    }
 
     storage::save(&all_known, &config.scraper.output_file);
     report::save(&all_known, config.ai.min_score, &config.scraper.report_file);

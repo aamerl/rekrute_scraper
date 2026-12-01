@@ -1,0 +1,278 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Offres Rekrute</title>
+<style>
+  :root {
+    --bg: #f6f7f9; --surface: #ffffff; --border: #e3e6eb; --text: #1b1f24; --muted: #5f6b7a;
+    --accent: #2f6fde; --good: #1e8e4e; --mid: #b7791f; --bad: #c0392b;
+    --good-bg: #e6f4ec; --mid-bg: #fbf1e1; --bad-bg: #fbe9e7; --chip: #eef1f5;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #111418; --surface: #1a1e24; --border: #2c323a; --text: #e6e9ee; --muted: #9aa4b2;
+      --accent: #6ea0ff; --good: #4cc584; --mid: #e0a548; --bad: #ef6b5b;
+      --good-bg: #16301f; --mid-bg: #33280f; --bad-bg: #3a1a16; --chip: #252b33;
+    }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text);
+         font: 15px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+  main { max-width: 1040px; margin: 0 auto; padding: 24px 16px 64px; }
+  h1 { font-size: 22px; margin: 0 0 4px; }
+  .sub { color: var(--muted); margin: 0 0 20px; }
+
+  .stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 10px; margin-bottom: 18px; }
+  .stat { background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 10px 14px; }
+  .stat b { display: block; font-size: 22px; font-variant-numeric: tabular-nums; }
+  .stat span { color: var(--muted); font-size: 13px; }
+
+  .filters { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; background: var(--surface);
+             border: 1px solid var(--border); border-radius: 10px; padding: 12px; margin-bottom: 16px;
+             position: sticky; top: 0; z-index: 2; }
+  .filters input[type=search] { flex: 1 1 220px; }
+  input, select, button { font: inherit; color: var(--text); background: var(--bg); border: 1px solid var(--border);
+                          border-radius: 8px; padding: 6px 10px; }
+  label { display: inline-flex; align-items: center; gap: 6px; color: var(--muted); font-size: 14px; }
+  input[type=range] { padding: 0; width: 110px; }
+  button { cursor: pointer; }
+  button:hover { border-color: var(--accent); }
+
+  .count { color: var(--muted); font-size: 14px; margin: 0 0 10px; }
+  .card { background: var(--surface); border: 1px solid var(--border); border-radius: 12px; padding: 14px 16px;
+          margin-bottom: 10px; display: grid; grid-template-columns: 56px 1fr auto; gap: 14px; align-items: start; }
+  .card.inactive { opacity: .55; }
+  .score { width: 56px; height: 56px; border-radius: 12px; display: grid; place-items: center;
+           font-weight: 700; font-size: 19px; font-variant-numeric: tabular-nums; }
+  .s-good { background: var(--good-bg); color: var(--good); }
+  .s-mid { background: var(--mid-bg); color: var(--mid); }
+  .s-bad { background: var(--bad-bg); color: var(--bad); }
+  .s-none { background: var(--chip); color: var(--muted); font-size: 13px; }
+  .title { font-weight: 600; color: var(--text); text-decoration: none; }
+  .title:hover { color: var(--accent); text-decoration: underline; }
+  .meta { color: var(--muted); font-size: 13.5px; margin-top: 2px; }
+  .meta span + span::before { content: " · "; }
+  .reason { margin: 8px 0 0; font-size: 14px; }
+  details { margin-top: 8px; }
+  summary { cursor: pointer; color: var(--accent); font-size: 14px; }
+  .chips { display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0; }
+  .chip { font-size: 12.5px; padding: 2px 8px; border-radius: 999px; background: var(--chip); }
+  .chip.good { background: var(--good-bg); color: var(--good); }
+  .chip.mid { background: var(--mid-bg); color: var(--mid); }
+  .lbl { font-size: 12.5px; color: var(--muted); margin-top: 8px; text-transform: uppercase; letter-spacing: .04em; }
+  blockquote { margin: 6px 0; padding: 10px 12px; border-left: 3px solid var(--accent); background: var(--bg);
+               border-radius: 0 8px 8px 0; font-size: 14px; }
+  pre { white-space: pre-wrap; font-size: 13px; background: var(--bg); padding: 10px; border-radius: 8px; }
+  .side { display: flex; flex-direction: column; gap: 6px; align-items: flex-end; }
+  .verdict { font-size: 12px; font-weight: 700; padding: 2px 8px; border-radius: 6px; }
+  .empty { text-align: center; color: var(--muted); padding: 40px 0; }
+  .toast { position: fixed; bottom: 18px; left: 50%; transform: translateX(-50%); background: var(--text);
+           color: var(--bg); padding: 8px 14px; border-radius: 8px; font-size: 14px; opacity: 0; transition: opacity .2s; }
+  .toast.show { opacity: 1; }
+
+  @media (max-width: 640px) {
+    .card { grid-template-columns: 48px 1fr; }
+    .score { width: 48px; height: 48px; font-size: 17px; }
+    .side { grid-column: 1 / -1; flex-direction: row; justify-content: space-between; align-items: center; }
+  }
+</style>
+</head>
+<body>
+<main>
+  <h1>Offres Rekrute</h1>
+  <p class="sub">Offres filtrées et évaluées par rapport à ton CV.</p>
+
+  <section class="stats" id="stats"></section>
+
+  <section class="filters">
+    <input type="search" id="q" placeholder="Rechercher un poste, une entreprise, une compétence…">
+    <select id="status">
+      <option value="open">À postuler + en cours</option>
+      <option value="all">Tous les statuts</option>
+      <option value="todo">À postuler</option>
+      <option value="applied">Postulé</option>
+      <option value="interview">Entretien</option>
+      <option value="rejected">Refusé</option>
+      <option value="ignored">Ignoré</option>
+    </select>
+    <label>Score ≥ <input type="range" id="min" min="0" max="100" step="5" value="70"> <b id="minv">70</b></label>
+    <label><input type="checkbox" id="inactive"> Inclure les offres expirées</label>
+    <select id="sort">
+      <option value="score">Tri : score</option>
+      <option value="date">Tri : date de publication</option>
+    </select>
+  </section>
+
+  <p class="count" id="count"></p>
+  <section id="list"></section>
+</main>
+<div class="toast" id="toast"></div>
+
+<script>
+const STATUS = {
+  todo: "À postuler", applied: "Postulé", interview: "Entretien", rejected: "Refusé", ignored: "Ignoré",
+};
+let offers = [];
+
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) =>
+  ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+
+function score(o) {
+  if (o.evaluation) return o.evaluation.score;
+  const m = /(\d+)\s*\/\s*100/.exec(o.ai_score || "");
+  return m ? Number(m[1]) : null;
+}
+function dateValue(d) {
+  const [dd, mm, yy] = (d || "").split("/");
+  return yy ? Number(yy + mm + dd) : 0;
+}
+function scoreClass(s) {
+  if (s === null) return "s-none";
+  return s >= 80 ? "s-good" : s >= 65 ? "s-mid" : "s-bad";
+}
+function splitTitle(t) {
+  const i = t.lastIndexOf("|");
+  return i > 0 ? [t.slice(0, i).trim(), t.slice(i + 1).trim()] : [t, ""];
+}
+
+function toast(msg) {
+  const el = $("toast");
+  el.textContent = msg;
+  el.classList.add("show");
+  clearTimeout(el._t);
+  el._t = setTimeout(() => el.classList.remove("show"), 1600);
+}
+
+function renderStats() {
+  const active = offers.filter((o) => o.active !== false);
+  const count = (st) => active.filter((o) => o.status === st).length;
+  const go = active.filter((o) => (score(o) ?? 0) >= Number($("min").value)).length;
+  const items = [
+    [active.length, "offres actives"],
+    [go, `score ≥ ${$("min").value}`],
+    [count("todo"), "à postuler"],
+    [count("applied"), "postulé"],
+    [count("interview"), "entretiens"],
+  ];
+  $("stats").innerHTML = items.map(([n, l]) => `<div class="stat"><b>${n}</b><span>${l}</span></div>`).join("");
+}
+
+function card(o) {
+  const s = score(o);
+  const e = o.evaluation;
+  const [title, place] = splitTitle(o.title);
+  const meta = [o.company, place, o.experience, o.contract, o.remote && `Télétravail : ${o.remote}`, o.date_pub]
+    .filter(Boolean).map((m) => `<span>${esc(m)}</span>`).join("");
+  const options = Object.entries(STATUS)
+    .map(([k, v]) => `<option value="${k}" ${o.status === k ? "selected" : ""}>${v}</option>`).join("");
+
+  let details = "";
+  if (e) {
+    const chips = (arr, cls) => arr.map((x) => `<span class="chip ${cls}">${esc(x)}</span>`).join("");
+    details = `
+      ${e.reason ? `<p class="reason">${esc(e.reason)}</p>` : ""}
+      <details>
+        <summary>Détails et accroche</summary>
+        ${e.matched_skills?.length ? `<div class="lbl">Points forts</div><div class="chips">${chips(e.matched_skills, "good")}</div>` : ""}
+        ${e.missing_skills?.length ? `<div class="lbl">À préparer</div><div class="chips">${chips(e.missing_skills, "mid")}</div>` : ""}
+        ${e.pitch ? `<div class="lbl">Accroche suggérée</div><blockquote>${esc(e.pitch)}</blockquote>
+          <button data-copy="${esc(e.pitch)}">Copier l'accroche</button>` : ""}
+      </details>`;
+  } else if (o.ai_score) {
+    details = `<details><summary>Ancienne évaluation</summary><pre>${esc(o.ai_score)}</pre></details>`;
+  }
+
+  const verdict = e ? `<span class="verdict ${e.verdict === "GO" ? "s-good" : "s-bad"}">${esc(e.verdict)}</span>` : "";
+  return `
+    <article class="card ${o.active === false ? "inactive" : ""}">
+      <div class="score ${scoreClass(s)}">${s ?? "—"}</div>
+      <div>
+        <a class="title" href="${esc(o.url)}" target="_blank" rel="noopener">${esc(title)}</a>
+        <div class="meta">${meta}${o.active === false ? "<span>expirée</span>" : ""}</div>
+        ${details}
+      </div>
+      <div class="side">
+        ${verdict}
+        <select data-url="${esc(o.url)}" aria-label="Statut de candidature">${options}</select>
+      </div>
+    </article>`;
+}
+
+function render() {
+  $("minv").textContent = $("min").value;
+  const q = $("q").value.trim().toLowerCase();
+  const st = $("status").value;
+  const min = Number($("min").value);
+  const withInactive = $("inactive").checked;
+
+  const list = offers.filter((o) => {
+    if (!withInactive && o.active === false) return false;
+    if (st === "open" && !["todo", "applied", "interview"].includes(o.status)) return false;
+    if (st !== "open" && st !== "all" && o.status !== st) return false;
+    if ((score(o) ?? 0) < min) return false;
+    if (q) {
+      const e = o.evaluation || {};
+      const hay = [o.title, o.company, o.experience, e.reason, ...(e.matched_skills || []), ...(e.missing_skills || [])]
+        .join(" ").toLowerCase();
+      if (!hay.includes(q)) return false;
+    }
+    return true;
+  });
+
+  if ($("sort").value === "date") list.sort((a, b) => dateValue(b.date_pub) - dateValue(a.date_pub));
+  else list.sort((a, b) => (score(b) ?? -1) - (score(a) ?? -1));
+
+  renderStats();
+  $("count").textContent = `${list.length} offre${list.length > 1 ? "s" : ""} affichée${list.length > 1 ? "s" : ""}`;
+  $("list").innerHTML = list.length ? list.map(card).join("")
+    : `<p class="empty">Aucune offre ne correspond à ces filtres.</p>`;
+}
+
+async function load() {
+  try {
+    const r = await fetch("/api/offers");
+    offers = await r.json();
+    render();
+  } catch (e) {
+    $("list").innerHTML = `<p class="empty">Impossible de charger les offres : ${esc(e.message)}</p>`;
+  }
+}
+
+$("list").addEventListener("change", async (ev) => {
+  const sel = ev.target.closest("select[data-url]");
+  if (!sel) return;
+  const url = sel.dataset.url;
+  const r = await fetch("/api/offers/status", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ url, status: sel.value }),
+  });
+  if (r.ok) {
+    const o = offers.find((x) => x.url === url);
+    if (o) o.status = sel.value;
+    toast(`Statut : ${STATUS[sel.value]}`);
+    render();
+  } else {
+    toast("Erreur lors de l'enregistrement");
+  }
+});
+
+$("list").addEventListener("click", async (ev) => {
+  const btn = ev.target.closest("button[data-copy]");
+  if (!btn) return;
+  try {
+    await navigator.clipboard.writeText(btn.dataset.copy);
+    toast("Accroche copiée");
+  } catch {
+    toast("Copie impossible");
+  }
+});
+
+for (const id of ["q", "status", "min", "inactive", "sort"]) $(id).addEventListener("input", render);
+load();
+</script>
+</body>
+</html>
