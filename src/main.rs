@@ -1,25 +1,32 @@
-mod models;
-mod client;
-mod parser;
-mod filter;
-mod storage;
-mod logger;
 mod ai;
-mod stats;
+mod client;
 mod config;
+mod filter;
+mod logger;
+mod models;
+mod parser;
+mod report;
+mod stats;
+mod storage;
 
-use tracing::{info, error};
 use models::JobOffer;
+use std::collections::{HashMap, HashSet};
+use std::time::Duration;
+use tracing::{error, info, warn};
 
 #[tokio::main]
 async fn main() {
     logger::init();
 
-    // Charger la config — si ça échoue, on quitte
     let config = match config::Config::load() {
         Some(c) => c,
         None => return,
     };
+    let cv = match config.ai.cv_text() {
+        Some(cv) => cv,
+        None => return,
+    };
+    let cv_hash = ai::cv_hash(&cv);
 
     let total_timer = stats::Timer::new();
 
@@ -30,6 +37,7 @@ async fn main() {
             return;
         }
     };
+    let delay = Duration::from_millis(config.scraper.delay_ms);
 
     let old_offers = storage::load(&config.scraper.output_file);
 
@@ -40,7 +48,7 @@ async fn main() {
 
     for keyword in &config.scraper.keywords {
         info!("🔎 Recherche : '{}'", keyword);
-        let pages = client::fetch_all_pages(&http_client, keyword).await;
+        let pages = client::fetch_all_pages(&http_client, keyword, delay).await;
         let offers: Vec<JobOffer> = pages
             .iter()
             .flat_map(|html| parser::parse_offers(html))
@@ -52,73 +60,89 @@ async fn main() {
     let offers_total = all_offers.len();
 
     // Dédupliquer
-    let mut seen = std::collections::HashSet::new();
+    let mut seen = HashSet::new();
     all_offers.retain(|offer| seen.insert(offer.url.clone()));
     let offers_dedup = all_offers.len();
     info!("📊 {} offres uniques", offers_dedup);
 
-    // Filtrer — on passe la config du filtre
     let mut matched = filter::filter_offers(all_offers, &config.filter);
     let offers_matched = matched.len();
 
-    // Nouvelles offres
-    let old_urls: std::collections::HashSet<String> = old_offers
-        .iter()
-        .map(|o| o.url.clone())
+    // Index des offres connues : on conserve évaluation + statut de candidature
+    let mut known: HashMap<String, JobOffer> = old_offers
+        .into_iter()
+        .map(|o| (o.url.clone(), o))
         .collect();
 
-    // Scoring IA
+    let ollama_ok = ai::is_available(&http_client, &config.ai).await;
+    if !ollama_ok {
+        warn!(
+            "⚠️  Ollama injoignable sur {} — scoring IA désactivé pour cette exécution",
+            config.ai.ollama_url
+        );
+    }
+
     let ai_timer = stats::Timer::new();
     let mut offers_new: usize = 0;
     let mut offers_scored: usize = 0;
+    let to_score = matched
+        .iter()
+        .filter(|o| {
+            config.ai.force_rescore
+                || !known.get(&o.url).is_some_and(|k| k.is_scored_with(&cv_hash))
+        })
+        .count();
 
-    for i in 0..matched.len() {
-        if old_urls.contains(&matched[i].url) {
+    for (idx, offer) in matched.iter_mut().enumerate() {
+        let previous = known.remove(&offer.url);
+        if previous.is_none() {
+            offers_new += 1;
+        }
+
+        // Reprendre ce qu'on sait déjà de l'offre
+        if let Some(prev) = &previous {
+            offer.status = prev.status;
+            offer.evaluation = prev.evaluation.clone();
+            offer.ai_score = prev.ai_score.clone();
+            offer.cv_hash = prev.cv_hash.clone();
+        }
+
+        let up_to_date = !config.ai.force_rescore && offer.is_scored_with(&cv_hash);
+        if up_to_date || !ollama_ok {
             continue;
         }
 
-        offers_new += 1;
-        info!("━━━ Offre {}/{} ━━━", offers_new, matched.len());
-        info!("📌 {} | 🏢 {}", matched[i].title, matched[i].company);
+        info!("━━━ Scoring {}/{} (offre {}/{}) ━━━", offers_scored + 1, to_score, idx + 1, offers_matched);
+        info!("📌 {} | 🏢 {}", offer.title, offer.company);
 
-        match client::fetch_page(&http_client, &matched[i].url).await {
+        tokio::time::sleep(delay).await;
+        match client::fetch_page(&http_client, &offer.url).await {
             Ok(detail_html) => {
                 let description = parser::parse_job_description(&detail_html);
-
-                // DEBUG : voir ce qu'on envoie à Ollama
-                // println!("=== DEBUG DESC ({} chars) ===", description.len());
-                // let preview: String = description.chars().take(500).collect();
-                // println!("{}\n=== FIN ===", preview);
-
-                // On passe la config IA
-                if let Some(score) = ai::score_offer(&http_client, &matched[i], &description, &config.ai).await {
-                    info!("🤖 {}\n", score);
-                    matched[i].ai_score = Some(score);
+                if let Some(eval) =
+                    ai::score_offer(&http_client, offer, &description, &cv, &config.ai).await
+                {
+                    offer.evaluation = Some(eval);
+                    offer.ai_score = None;
+                    offer.cv_hash = Some(cv_hash.clone());
                     offers_scored += 1;
-                } else {
-                    info!("⚠️  Pas de score IA disponible\n");
                 }
             }
-            Err(e) => info!("⚠️  Impossible de charger le détail : {}\n", e),
+            Err(e) => warn!("⚠️  Impossible de charger le détail : {}", e),
         }
     }
     let ai_secs = ai_timer.elapsed_secs();
 
-    // Fusionner + trier
-    let mut all_known = old_offers;
-    for offer in &matched {
-        if !all_known.iter().any(|o| o.url == offer.url) {
-            all_known.push(offer.clone());
-        }
-    }
-
-    all_known.sort_by(|a, b| {
-        let score_a = extract_score(&a.ai_score);
-        let score_b = extract_score(&b.ai_score);
-        score_b.cmp(&score_a)
-    });
+    // Les offres connues non retrouvées sont marquées inactives (mais conservées pour l'historique)
+    let mut all_known: Vec<JobOffer> = matched;
+    all_known.extend(known.into_values().map(|mut o| {
+        o.active = false;
+        o
+    }));
+    all_known.sort_by(|a, b| b.active.cmp(&a.active).then(b.score().cmp(&a.score())));
 
     storage::save(&all_known, &config.scraper.output_file);
+    report::save(&all_known, config.ai.min_score, &config.scraper.report_file);
 
     stats::print_summary(
         &total_timer,
@@ -130,26 +154,4 @@ async fn main() {
         offers_new,
         offers_scored,
     );
-}
-
-fn extract_score(ai_score: &Option<String>) -> u32 {
-    match ai_score {
-        Some(text) => {
-            text.split("/100")
-                .next()
-                .and_then(|s| {
-                    s.chars()
-                        .rev()
-                        .take_while(|c| c.is_ascii_digit())
-                        .collect::<String>()
-                        .chars()
-                        .rev()
-                        .collect::<String>()
-                        .parse::<u32>()
-                        .ok()
-                })
-                .unwrap_or(0)
-        }
-        None => 0,
-    }
 }

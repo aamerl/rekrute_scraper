@@ -1,4 +1,5 @@
 use reqwest::Client;
+use std::time::Duration;
 use tracing::{info, warn};
 use crate::stats;
 
@@ -10,6 +11,7 @@ pub fn build_client() -> Result<Client, reqwest::Error> {
              AppleWebKit/537.36 (KHTML, like Gecko) \
              Chrome/120.0.0.0 Safari/537.36"
         )
+        .timeout(Duration::from_secs(30))
         .build()
 }
 
@@ -35,11 +37,14 @@ pub async fn fetch_page(client: &Client, url: &str) -> Result<String, reqwest::E
 ///
 /// Le loop {} en Rust = boucle infinie (comme while True en Python)
 /// On sort avec break
-pub async fn fetch_all_pages(client: &Client, keyword: &str) -> Vec<String> {
+pub async fn fetch_all_pages(client: &Client, keyword: &str, delay: Duration) -> Vec<String> {
     let mut pages: Vec<String> = Vec::new();
     let mut page_num = 1;
 
     loop {
+        if page_num > 1 {
+            tokio::time::sleep(delay).await;
+        }
         // Construire l'URL avec le numéro de page
         // format!() = comme f"..." en Python
         let url = format!(

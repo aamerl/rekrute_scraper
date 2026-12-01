@@ -2,6 +2,11 @@ use scraper::{Html, Selector, Element};
 use crate::models::JobOffer;
 use tracing::{info, warn};
 
+/// Remplace toute suite d'espaces / retours à la ligne par un seul espace
+fn clean(text: &str) -> String {
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
 fn extract_text(element: &scraper::ElementRef, selector: &Selector) -> Option<String> {
     element
         .select(selector)
@@ -37,6 +42,8 @@ pub fn parse_offers(html: &str) -> Vec<JobOffer> {
             .unwrap_or_default();
 
         let company = extract_attr(&element, &logo_sel, "alt")
+            .map(|c| clean(&c))
+            .filter(|c| !c.is_empty())
             .unwrap_or_else(|| "Confidentiel".to_string());
 
         let dates: Vec<String> = element
@@ -79,14 +86,18 @@ pub fn parse_offers(html: &str) -> Vec<JobOffer> {
         }
 
         offers.push(JobOffer {
-            title,
+            title: clean(&title),
             url,
             company,
             date_pub,
-            experience,
-            contract,
-            remote,
-            ai_score: None, // Champ pour le score IA, à remplir plus tard
+            experience: clean(&experience),
+            contract: clean(&contract),
+            remote: clean(&remote),
+            ai_score: None,
+            evaluation: None,
+            cv_hash: None,
+            status: Default::default(),
+            active: true,
         });
     }
 

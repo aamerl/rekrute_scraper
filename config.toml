@@ -1,17 +1,43 @@
 [scraper]
 output_file = "offers.json"
-keywords = ["python", "data+engineer", "tech+lead", "devops", "big+data", "kafka", "spark", "développeur+senior", "rust"]
+report_file = "shortlist.md"
+delay_ms = 300
+keywords = [
+    "data+engineer", "ingenieur+data", "architecte+data", "data+architect",
+    "head+of+data", "lead+data", "responsable+data", "tech+lead",
+    "big+data", "data+platform", "mlops", "gcp", "airflow", "spark", "kafka", "flink",
+    "python", "développeur+senior", "rust",
+]
 
 [filter]
-profile_keywords = ["data engineer", "data scientist", "tech lead", "lead data", "spark", "kafka", "devops", "gcp", "kubernetes", "rust", "backend python", "développeur python", "dev senior"]
+# Au moins un terme dans le titre (insensible à la casse et aux accents)
+profile_keywords = [
+    "data engineer", "ingenieur data", "ingenieure data", "ingenieur big data", "ingenieur donnees",
+    "architecte data", "data architect", "architecte big data", "architecte donnees", "architecte solution data",
+    "head of data", "lead data", "data lead", "tech lead", "techlead", "lead developer", "lead dev",
+    "responsable data", "manager data", "data manager", "chef de projet data", "engineering manager",
+    "big data", "data platform", "plateforme data", "mlops", "data ops", "dataops",
+    "data scientist", "machine learning engineer", "ml engineer",
+    "spark", "kafka", "flink", "airflow", "gcp", "bigquery", "kubernetes",
+    "backend python", "developpeur python", "python developer", "ingenieur python", "dev senior", "rust",
+]
+# Aucun de ces termes dans le titre
+exclude_keywords = ["stage", "stagiaire", "pfe", "alternance", "alternant", "junior", "debutant", "data analyst", "commercial"]
+exclude_contracts = ["Stage", "Alternance", "Intérim"]
 valid_experience = ["Confirmé (5 à 10 ans)", "Expert (10 à 20 ans)"]
 
 [ai]
-model = "gemma3:4b"
+model = "gemma3:12b"
+ollama_url = "http://localhost:11434"
+# CV complet (non versionné, voir .gitignore). Fallback : cv_summary
+cv_file = "cv.txt"
 cv_summary = """
-Lhoussaine — 8 ans d'expérience
-Tech Lead / Data Engineer chez Criteo (scraping web massif, GCP, BigQuery, Kubernetes)
-Ex: Equans (Palantir Foundry, Spark), Chantiers de l'Atlantique (Flink, Kafka, temps réel)
-Stack: Python (expert), Spark, Flink, Kafka, Airflow, GCP, BigQuery, Kubernetes, Docker, Django
-Formation: INPT + INSA Rennes (ingénieur)
-Cherche: Data Engineer / Tech Lead / Dev Senior Python au Maroc"""
+Lhoussaine — 9 ans d'expérience. Architecte Data / Tech Lead Python.
+Criteo (GCP, BigQuery, GKE, Pub/Sub, Airflow, scraping 2M pages/jour), Equans (Spark, Palantir Foundry),
+Chantiers de l'Atlantique (Flink, Kafka, temps réel). Ingénieur INPT + INSA Rennes.
+"""
+# Score minimal pour la shortlist
+min_score = 70
+num_ctx = 8192
+# true = ré-évalue toutes les offres même si le CV n'a pas changé
+force_rescore = false
