@@ -3,6 +3,8 @@
 //   cargo run --release -- serve          → http://127.0.0.1:3000
 //   cargo run --release -- serve 8080     → autre port
 
+use crate::config::LocationConfig;
+use crate::location;
 use crate::models::{ApplicationStatus, JobOffer};
 use crate::storage;
 use axum::{
@@ -20,6 +22,7 @@ use tracing::{error, info};
 #[derive(Clone)]
 struct AppState {
     file: Arc<String>,
+    location: Arc<LocationConfig>,
     /// Sérialise les écritures concurrentes sur le fichier JSON
     write_lock: Arc<Mutex<()>>,
 }
@@ -30,9 +33,10 @@ struct StatusUpdate {
     status: ApplicationStatus,
 }
 
-pub async fn serve(file: String, port: u16) {
+pub async fn serve(file: String, location: LocationConfig, port: u16) {
     let state = AppState {
         file: Arc::new(file),
+        location: Arc::new(location),
         write_lock: Arc::new(Mutex::new(())),
     };
 
@@ -62,7 +66,12 @@ async fn index() -> Html<&'static str> {
 }
 
 async fn list_offers(State(state): State<AppState>) -> Json<Vec<JobOffer>> {
-    Json(storage::load(&state.file))
+    let mut offers = storage::load(&state.file);
+    // Toujours refléter la config [location] actuelle
+    for offer in &mut offers {
+        location::apply(offer, &state.location);
+    }
+    Json(offers)
 }
 
 async fn update_status(

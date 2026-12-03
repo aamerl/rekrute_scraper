@@ -47,19 +47,21 @@ pub fn build(offers: &[JobOffer], min_score: u32) -> String {
          `applied`, `interview`, `rejected` ou `ignored` dans le JSON : il est conservé entre les exécutions.\n"
     );
 
-    let _ = writeln!(md, "| Score | Poste | Entreprise | Expérience | Contrat | Télétravail | Statut |");
-    let _ = writeln!(md, "|---:|---|---|---|---|---|---|");
+    let _ = writeln!(md, "| Score | Adéquation CV | Localisation | Poste | Entreprise | Expérience | Contrat | Statut |");
+    let _ = writeln!(md, "|---:|---:|---|---|---|---|---|---|");
     for o in &shortlist {
         let _ = writeln!(
             md,
-            "| {} | [{}]({}) | {} | {} | {} | {} | {} |",
+            "| {} | {} | {} ({:+}) | [{}]({}) | {} | {} | {} | {} |",
             o.score(),
+            o.fit_score().unwrap_or(0),
+            o.location_label,
+            o.location_bonus,
             o.title.replace('|', "-"),
             o.url,
             o.company,
             o.experience,
             o.contract,
-            o.remote,
             status_label(o.status)
         );
     }
@@ -70,9 +72,26 @@ pub fn build(offers: &[JobOffer], min_score: u32) -> String {
     for o in &todo {
         let _ = writeln!(md, "### {}/100 — {} ({})\n", o.score(), o.title, o.company);
         let _ = writeln!(md, "🔗 {}\n", o.url);
+        let _ = writeln!(
+            md,
+            "📍 {} ({:+}) — adéquation CV : {}/100\n",
+            o.location_label,
+            o.location_bonus,
+            o.fit_score().unwrap_or(0)
+        );
         match &o.evaluation {
             Some(e) => {
                 let _ = writeln!(md, "- **Pourquoi** : {}", e.reason);
+                if let Some(c) = &e.criteria {
+                    let _ = writeln!(
+                        md,
+                        "- **Critères** : stack {}/10 · rôle {}/10 · domaine {}/10",
+                        c.stack, c.role, c.domain
+                    );
+                    if !c.dealbreakers.is_empty() {
+                        let _ = writeln!(md, "- **⛔ Rédhibitoire** : {}", c.dealbreakers.join(", "));
+                    }
+                }
                 if !e.matched_skills.is_empty() {
                     let _ = writeln!(md, "- **Points forts** : {}", e.matched_skills.join(", "));
                 }

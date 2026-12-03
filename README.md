@@ -73,6 +73,15 @@ cv_file = "cv.txt"                  # CV complet ; fallback : cv_summary
 min_score = 70                      # seuil de la shortlist
 num_ctx = 8192
 force_rescore = false
+
+[location]                          # ajouté au score d'adéquation CV
+home_cities = ["Casablanca", "Casa"]
+nearby_cities = ["Mohammedia", "Bouskoura"]
+full_remote_bonus = 10
+home_bonus = 5
+nearby_bonus = 0
+far_hybrid_penalty = -5
+far_onsite_penalty = -10
 ```
 
 ## Workflow de candidature
@@ -94,6 +103,7 @@ src/
 ├── parser.rs      # HTML → offres
 ├── filter.rs      # Filtrage par profil
 ├── ai.rs          # Scoring structuré avec Ollama
+├── location.rs    # Ajustement du score selon ville / télétravail
 ├── report.rs      # Shortlist Markdown
 ├── web.rs         # Interface web locale (axum)
 ├── storage.rs     # Persistance JSON

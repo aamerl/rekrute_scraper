@@ -61,11 +61,16 @@
   .chip { font-size: 12.5px; padding: 2px 8px; border-radius: 999px; background: var(--chip); }
   .chip.good { background: var(--good-bg); color: var(--good); }
   .chip.mid { background: var(--mid-bg); color: var(--mid); }
+  .chip.bad { background: var(--bad-bg); color: var(--bad); }
+  .crit { display: flex; flex-wrap: wrap; gap: 14px; font-size: 13px; color: var(--muted); margin-top: 6px; }
+  .crit b { color: var(--text); font-variant-numeric: tabular-nums; }
   .lbl { font-size: 12.5px; color: var(--muted); margin-top: 8px; text-transform: uppercase; letter-spacing: .04em; }
   blockquote { margin: 6px 0; padding: 10px 12px; border-left: 3px solid var(--accent); background: var(--bg);
                border-radius: 0 8px 8px 0; font-size: 14px; }
   pre { white-space: pre-wrap; font-size: 13px; background: var(--bg); padding: 10px; border-radius: 8px; }
   .side { display: flex; flex-direction: column; gap: 6px; align-items: flex-end; }
+  .loc { font-size: 12.5px; padding: 2px 8px; border-radius: 999px; display: inline-block; margin-top: 6px; }
+  .fit { font-size: 12px; color: var(--muted); margin-top: 4px; text-align: center; }
   .verdict { font-size: 12px; font-weight: 700; padding: 2px 8px; border-radius: 6px; }
   .empty { text-align: center; color: var(--muted); padding: 40px 0; }
   .toast { position: fixed; bottom: 18px; left: 50%; transform: translateX(-50%); background: var(--text);
@@ -120,10 +125,18 @@ const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) =>
   ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 
-function score(o) {
+function fitScore(o) {
   if (o.evaluation) return o.evaluation.score;
   const m = /(\d+)\s*\/\s*100/.exec(o.ai_score || "");
   return m ? Number(m[1]) : null;
+}
+// Score final = adéquation CV (LLM) + ajustement localisation
+function score(o) {
+  const fit = fitScore(o);
+  return fit === null ? null : Math.max(0, Math.min(100, fit + (o.location_bonus || 0)));
+}
+function bonusText(b) {
+  return b > 0 ? `+${b}` : `${b}`;
 }
 function dateValue(d) {
   const [dd, mm, yy] = (d || "").split("/");
@@ -162,9 +175,11 @@ function renderStats() {
 
 function card(o) {
   const s = score(o);
+  const fit = fitScore(o);
+  const b = o.location_bonus || 0;
   const e = o.evaluation;
-  const [title, place] = splitTitle(o.title);
-  const meta = [o.company, place, o.experience, o.contract, o.remote && `Télétravail : ${o.remote}`, o.date_pub]
+  const [title] = splitTitle(o.title);
+  const meta = [o.company, o.experience, o.contract, o.date_pub]
     .filter(Boolean).map((m) => `<span>${esc(m)}</span>`).join("");
   const options = Object.entries(STATUS)
     .map(([k, v]) => `<option value="${k}" ${o.status === k ? "selected" : ""}>${v}</option>`).join("");
@@ -174,6 +189,12 @@ function card(o) {
     const chips = (arr, cls) => arr.map((x) => `<span class="chip ${cls}">${esc(x)}</span>`).join("");
     details = `
       ${e.reason ? `<p class="reason">${esc(e.reason)}</p>` : ""}
+      ${e.criteria ? `<div class="crit">
+          <span>Stack <b>${e.criteria.stack}</b>/10</span>
+          <span>Rôle <b>${e.criteria.role}</b>/10</span>
+          <span>Domaine <b>${e.criteria.domain}</b>/10</span>
+        </div>
+        ${e.criteria.dealbreakers?.length ? `<div class="chips">${chips(e.criteria.dealbreakers, "bad")}</div>` : ""}` : ""}
       <details>
         <summary>Détails et accroche</summary>
         ${e.matched_skills?.length ? `<div class="lbl">Points forts</div><div class="chips">${chips(e.matched_skills, "good")}</div>` : ""}
@@ -188,10 +209,15 @@ function card(o) {
   const verdict = e ? `<span class="verdict ${e.verdict === "GO" ? "s-good" : "s-bad"}">${esc(e.verdict)}</span>` : "";
   return `
     <article class="card ${o.active === false ? "inactive" : ""}">
-      <div class="score ${scoreClass(s)}">${s ?? "—"}</div>
+      <div>
+        <div class="score ${scoreClass(s)}" title="Score final">${s ?? "—"}</div>
+        ${fit !== null ? `<div class="fit" title="Adéquation CV selon le LLM">CV ${fit}</div>` : ""}
+      </div>
       <div>
         <a class="title" href="${esc(o.url)}" target="_blank" rel="noopener">${esc(title)}</a>
         <div class="meta">${meta}${o.active === false ? "<span>expirée</span>" : ""}</div>
+        ${o.location_label ? `<span class="loc ${b > 0 ? "s-good" : b < 0 ? "s-bad" : "s-none"}"
+            title="Ajustement du score lié à la localisation">📍 ${esc(o.location_label)} · ${bonusText(b)}</span>` : ""}
         ${details}
       </div>
       <div class="side">

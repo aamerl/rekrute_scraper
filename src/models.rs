@@ -21,6 +21,21 @@ pub struct AiEvaluation {
     /// Accroche personnalisée à réutiliser dans la candidature
     #[serde(default)]
     pub pitch: String,
+    /// Détail des critères (absent pour les évaluations de l'ancienne méthode)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub criteria: Option<Criteria>,
+}
+
+/// Notes par critère (0-10) données par le LLM ; le score final est calculé dans ai::compute_score
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct Criteria {
+    pub stack: u32,
+    pub role: u32,
+    pub domain: u32,
+    #[serde(default)]
+    pub dealbreakers: Vec<String>,
+    #[serde(default)]
+    pub required_skills: Vec<String>,
 }
 
 /// Statut de candidature — modifiable à la main dans le JSON, conservé entre les exécutions
@@ -49,7 +64,7 @@ pub struct JobOffer {
     pub ai_score: Option<String>,
     #[serde(default)]
     pub evaluation: Option<AiEvaluation>,
-    /// Empreinte du CV utilisé pour l'évaluation → re-scoring si le CV change
+    /// Empreinte CV + modèle + méthode de notation → re-scoring si l'un d'eux change
     #[serde(default)]
     pub cv_hash: Option<String>,
     #[serde(default)]
@@ -57,6 +72,11 @@ pub struct JobOffer {
     /// false si l'offre n'apparaît plus dans les résultats rekrute
     #[serde(default = "default_true")]
     pub active: bool,
+    /// Ajustement du score lié à la localisation / au télétravail (voir location.rs)
+    #[serde(default)]
+    pub location_bonus: i32,
+    #[serde(default)]
+    pub location_label: String,
 }
 
 fn default_true() -> bool {
@@ -64,12 +84,20 @@ fn default_true() -> bool {
 }
 
 impl JobOffer {
-    /// Score numérique (nouveau format JSON, sinon parsing de l'ancien texte libre)
-    pub fn score(&self) -> u32 {
+    /// Adéquation CV / offre selon le LLM (nouveau format JSON, sinon ancien texte libre)
+    pub fn fit_score(&self) -> Option<u32> {
         if let Some(eval) = &self.evaluation {
-            return eval.score;
+            return Some(eval.score);
         }
-        self.ai_score.as_deref().map(legacy_score).unwrap_or(0)
+        self.ai_score.as_deref().map(legacy_score)
+    }
+
+    /// Score final = adéquation CV + ajustement localisation, borné à 0..=100
+    pub fn score(&self) -> u32 {
+        match self.fit_score() {
+            Some(fit) => (fit as i32 + self.location_bonus).clamp(0, 100) as u32,
+            None => 0,
+        }
     }
 
     /// Vrai si l'offre a déjà été évaluée avec ce CV
@@ -110,6 +138,11 @@ mod tests {
             "experience":"e","contract":"CDI","remote":"","ai_score":"SCORE: 70/100"}"#;
         let offer: JobOffer = serde_json::from_str(json).unwrap();
         assert_eq!(offer.score(), 70);
+        let mut remote = offer.clone();
+        remote.location_bonus = 10;
+        assert_eq!(remote.score(), 80);
+        remote.ai_score = Some("SCORE: 95/100".into());
+        assert_eq!(remote.score(), 100);
         assert_eq!(offer.status, ApplicationStatus::Todo);
         assert!(offer.active);
         assert!(!offer.is_scored_with("abc"));

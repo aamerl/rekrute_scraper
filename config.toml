@@ -27,7 +27,7 @@ exclude_contracts = ["Stage", "Alternance", "Intérim"]
 valid_experience = ["Confirmé (5 à 10 ans)", "Expert (10 à 20 ans)"]
 
 [ai]
-model = "gemma3:12b"
+model = "qwen3:14b"
 ollama_url = "http://localhost:11434"
 # CV complet (non versionné, voir .gitignore). Fallback : cv_summary
 cv_file = "cv.txt"
@@ -39,5 +39,18 @@ Chantiers de l'Atlantique (Flink, Kafka, temps réel). Ingénieur INPT + INSA Re
 # Score minimal pour la shortlist
 min_score = 70
 num_ctx = 8192
+# Désactive le mode "réflexion" de qwen3 (beaucoup plus rapide). À retirer pour gemma / mistral.
+think = false
 # true = ré-évalue toutes les offres même si le CV n'a pas changé
 force_rescore = false
+
+[location]
+# Ajustement ajouté au score d'adéquation CV (le score final est borné à 0..100)
+home_cities = ["Casablanca", "Casa"]
+nearby_cities = ["Mohammedia", "Bouskoura", "Berrechid", "Nouaceur", "Dar Bouazza"]
+hybrid_ok_cities = ["Rabat"]    # OK en hybride (0), pénalisé si 100 % sur site
+full_remote_bonus = 10      # télétravail 100 %
+home_bonus = 5              # basé à Casablanca
+nearby_bonus = 0            # proche de Casablanca
+far_hybrid_penalty = -5     # ailleurs, en hybride (hors hybrid_ok_cities)
+far_onsite_penalty = -10    # ailleurs, 100 % sur site

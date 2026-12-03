@@ -2,6 +2,7 @@ mod ai;
 mod client;
 mod config;
 mod filter;
+mod location;
 mod logger;
 mod models;
 mod parser;
@@ -27,7 +28,7 @@ async fn main() {
     let args: Vec<String> = std::env::args().collect();
     if args.get(1).map(String::as_str) == Some("serve") {
         let port = args.get(2).and_then(|p| p.parse().ok()).unwrap_or(3000);
-        web::serve(config.scraper.output_file.clone(), port).await;
+        web::serve(config.scraper.output_file.clone(), config.location.clone(), port).await;
         return;
     }
 
@@ -35,7 +36,7 @@ async fn main() {
         Some(cv) => cv,
         None => return,
     };
-    let cv_hash = ai::cv_hash(&cv);
+    let cv_hash = ai::evaluation_hash(&cv, &config.ai);
 
     let total_timer = stats::Timer::new();
 
@@ -128,6 +129,10 @@ async fn main() {
         match client::fetch_page(&http_client, &offer.url).await {
             Ok(detail_html) => {
                 let description = parser::parse_job_description(&detail_html);
+                if description.is_empty() {
+                    warn!("⚠️  Offre non notée (description introuvable) : {}", offer.url);
+                    continue;
+                }
                 if let Some(eval) =
                     ai::score_offer(&http_client, offer, &description, &cv, &config.ai).await
                 {
@@ -148,6 +153,10 @@ async fn main() {
         o.active = false;
         o
     }));
+    // Ajustement localisation (recalculé à chaque exécution, sans re-scoring IA)
+    for offer in &mut all_known {
+        location::apply(offer, &config.location);
+    }
     all_known.sort_by(|a, b| b.active.cmp(&a.active).then(b.score().cmp(&a.score())));
 
     // Reprendre les statuts modifiés (ex : via l'interface web) pendant l'exécution

@@ -8,6 +8,39 @@ pub struct Config {
     pub scraper: ScraperConfig,
     pub filter: FilterConfig,
     pub ai: AiConfig,
+    #[serde(default)]
+    pub location: LocationConfig,
+}
+
+/// Ajustement du score selon la localisation (ajouté au score d'adéquation du LLM)
+#[derive(Deserialize, Clone)]
+#[serde(default)]
+pub struct LocationConfig {
+    pub home_cities: Vec<String>,
+    pub nearby_cities: Vec<String>,
+    /// Villes acceptables uniquement en hybride (traitées comme "proches"), pénalisées si 100 % sur site
+    pub hybrid_ok_cities: Vec<String>,
+    pub full_remote_bonus: i32,
+    pub home_bonus: i32,
+    pub nearby_bonus: i32,
+    pub far_hybrid_penalty: i32,
+    pub far_onsite_penalty: i32,
+}
+
+impl Default for LocationConfig {
+    fn default() -> Self {
+        let v = |xs: &[&str]| xs.iter().map(|x| x.to_string()).collect();
+        LocationConfig {
+            home_cities: v(&["Casablanca", "Casa"]),
+            nearby_cities: v(&["Mohammedia", "Bouskoura", "Berrechid", "Nouaceur", "Dar Bouazza"]),
+            hybrid_ok_cities: v(&["Rabat"]),
+            full_remote_bonus: 10,
+            home_bonus: 5,
+            nearby_bonus: 0,
+            far_hybrid_penalty: -5,
+            far_onsite_penalty: -10,
+        }
+    }
 }
 
 #[derive(Deserialize)]
@@ -51,6 +84,10 @@ pub struct AiConfig {
     /// Taille du contexte Ollama (le défaut d'Ollama tronque les longs prompts)
     #[serde(default = "default_num_ctx")]
     pub num_ctx: u32,
+    /// Mode "réflexion" des modèles qui le supportent (qwen3…). false = plus rapide.
+    /// Laisser absent pour les modèles sans ce mode (gemma, mistral).
+    #[serde(default)]
+    pub think: Option<bool>,
     /// Ignorer les offres déjà évaluées et les ré-évaluer toutes
     #[serde(default)]
     pub force_rescore: bool,

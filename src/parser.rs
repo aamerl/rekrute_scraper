@@ -98,6 +98,8 @@ pub fn parse_offers(html: &str) -> Vec<JobOffer> {
             cv_hash: None,
             status: Default::default(),
             active: true,
+            location_bonus: 0,
+            location_label: String::new(),
         });
     }
 
@@ -112,49 +114,89 @@ pub fn parse_offers(html: &str) -> Vec<JobOffer> {
     offers
 }
 
-/// Extrait la description du poste + profil recherché depuis la page détail
+/// Extrait la description du poste (missions + profil recherché) depuis la page détail.
+/// Retourne une chaîne vide si la structure de la page n'est pas reconnue :
+/// mieux vaut ne pas noter une offre que la noter sur du bruit.
 pub fn parse_job_description(html: &str) -> String {
     let document = Html::parse_document(html);
 
-    // On cherche tous les <h2> pour trouver "Poste" et "Profil recherché"
-    let h2_selector = Selector::parse("h2").unwrap();
-    let mut description = String::new();
-
-    // Parcourir tous les <h2>
-    for h2 in document.select(&h2_selector) {
-        let h2_text = h2.text().collect::<String>();
-        let h2_text = h2_text.trim();
-
-        // On veut "Poste :" et "Profil recherché :"
-        if h2_text.contains("Poste") || h2_text.contains("Profil recherché") {
-            // Le contenu est dans le div PARENT du h2
-            // En scraper, on remonte au parent avec .parent_element()
-            if let Some(parent) = h2.parent_element() {
-                let parent_text: String = parent.text().collect();
-                let parent_text = parent_text.trim();
-
-                // Ajouter un séparateur entre les sections
-                if !description.is_empty() {
-                    description.push_str("\n\n");
-                }
-                description.push_str(parent_text);
-            }
+    // Mise en page actuelle de rekrute : tout le contenu est dans #BlocDetailAnnonce
+    let bloc_sel = Selector::parse("#BlocDetailAnnonce").unwrap();
+    if let Some(bloc) = document.select(&bloc_sel).next() {
+        // Joindre les nœuds texte par un espace : sinon les <br> / <li> collent les mots
+        let text = clean(&bloc.text().collect::<Vec<_>>().join(" "));
+        // On saute la présentation de l'entreprise et on coupe le pied de bloc (test de personnalité, liens)
+        let start = text.find("Poste :").unwrap_or(0);
+        let end = text
+            .find("Découvre si ce poste")
+            .filter(|&e| e > start)
+            .unwrap_or(text.len());
+        let description = text[start..end].trim();
+        if description.len() > 100 {
+            return description.to_string();
         }
     }
 
-    // Si on a trouvé du contenu, on le retourne (limité à 2000 chars pour Ollama)
+    // Ancienne mise en page : sections introduites par des <h2>/<h3> "Poste" / "Profil recherché"
+    let heading_sel = Selector::parse("h2, h3").unwrap();
+    let mut description = String::new();
+    for heading in document.select(&heading_sel) {
+        let title = heading.text().collect::<String>();
+        if title.contains("Poste") || title.contains("Profil recherché") {
+            if let Some(parent) = heading.parent_element() {
+                if !description.is_empty() {
+                    description.push_str("\n\n");
+                }
+                description.push_str(&clean(&parent.text().collect::<String>()));
+            }
+        }
+    }
     if description.len() > 100 {
-        return description.chars().take(2000).collect();
+        return description;
     }
 
-    // Fallback : si rien trouvé, prendre le body tronqué
-    let body_sel = Selector::parse("body").unwrap();
-    document
-        .select(&body_sel)
-        .next()
-        .map(|el| {
-            let text: String = el.text().collect();
-            text.chars().take(2000).collect()
-        })
-        .unwrap_or_default()
+    warn!("⚠️  Description de l'offre introuvable (structure de page inconnue)");
+    String::new()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn extracts_description_from_current_layout() {
+        let html = r#"<html><body>
+            <h2>Connectez-vous pour ne manquer aucune opportunité</h2>
+            <div class="jo-card" id="BlocDetailAnnonce">
+              <h3 class="jo-secTitle">ENTREPRISE :</h3><div><p>Présentation de la société.</p></div>
+              <h3 class="jo-secTitle">Poste :</h3>
+              <p class="jo-posteIntro"><p>Rejoignez l'équipe en tant que <strong>Tech Lead Apriso</strong>
+                pour piloter des projets industriels.</p></p>
+              <h3 class="jo-secTitle">Profil recherché :</h3>
+              <p class="jo-posteIntro"><p>&bull; 5 ans minimum sur <strong>Delmia Apriso</strong></p></p>
+              <p>Découvre si ce poste est fait pour toi. Passer le test</p>
+            </div></body></html>"#;
+        let desc = parse_job_description(html);
+        assert!(desc.starts_with("Poste :"), "{desc}");
+        assert!(desc.contains("Delmia Apriso"));
+        assert!(!desc.contains("Présentation de la société"));
+        assert!(!desc.contains("Connectez-vous"));
+        assert!(!desc.contains("Passer le test"));
+    }
+
+    #[test]
+    fn returns_empty_when_layout_unknown() {
+        assert_eq!(parse_job_description("<html><body><p>Rien ici</p></body></html>"), "");
+    }
+
+    /// Vérification manuelle sur une vraie page :
+    /// REKRUTE_PAGE=page.html cargo test real_page -- --ignored --nocapture
+    #[test]
+    #[ignore]
+    fn real_page() {
+        let path = std::env::var("REKRUTE_PAGE").expect("REKRUTE_PAGE");
+        let desc = parse_job_description(&std::fs::read_to_string(path).unwrap());
+        println!("{} caractères\n{}", desc.len(), desc);
+        assert!(!desc.is_empty());
+    }
 }
