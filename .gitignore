@@ -4,3 +4,9 @@
 cv.txt
 # Sorties générées
 shortlist.md
+# Base SQLite
+rekrute.db
+rekrute.db-wal
+rekrute.db-shm
+# Ancien stockage JSON / exports (données personnelles : statuts, pitchs)
+offers.json

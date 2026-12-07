@@ -1,5 +1,6 @@
 [scraper]
-output_file = "offers.json"
+db_file = "rekrute.db"          # base SQLite (non versionnée)
+output_file = "offers.json"     # importé au 1er lancement ; cible de `export`
 report_file = "shortlist.md"
 delay_ms = 300
 keywords = [
@@ -41,7 +42,7 @@ min_score = 70
 num_ctx = 8192
 # Désactive le mode "réflexion" de qwen3 (beaucoup plus rapide). À retirer pour gemma / mistral.
 think = false
-# true = ré-évalue toutes les offres même si le CV n'a pas changé
+# true = re-note toutes les offres (ex. après une modification du CV)
 force_rescore = false
 
 [location]
@@ -54,3 +55,22 @@ home_bonus = 5              # basé à Casablanca
 nearby_bonus = 0            # proche de Casablanca
 far_hybrid_penalty = -5     # ailleurs, en hybride (hors hybrid_ok_cities)
 far_onsite_penalty = -10    # ailleurs, 100 % sur site
+
+[scoring]
+# Score d'adéquation = stack (note IA) et rôle (catégorie IA → points), recalculé à l'affichage
+stack_weight = 0.55
+role_weight = 0.45
+dealbreaker_penalty = 15        # par point rédhibitoire
+dealbreaker_max_penalty = 45
+
+[scoring.role_points]           # 0 à 10
+architecte_data = 10
+tech_lead_data = 10
+data_engineer = 9
+data_scientist = 6
+devops_cloud = 6
+dev_backend = 6
+tech_lead_autre = 5
+chef_de_projet = 4
+bi_analytics = 3
+autre = 1

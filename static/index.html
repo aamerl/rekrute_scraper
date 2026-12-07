@@ -119,6 +119,12 @@
 const STATUS = {
   todo: "À postuler", applied: "Postulé", interview: "Entretien", rejected: "Refusé", ignored: "Ignoré",
 };
+const ROLES = {
+  architecte_data: "Architecte data", tech_lead_data: "Tech lead data", data_engineer: "Data engineer",
+  data_scientist: "Data scientist", devops_cloud: "DevOps / Cloud", dev_backend: "Dév backend",
+  tech_lead_autre: "Tech lead (autre stack)", chef_de_projet: "Chef de projet", bi_analytics: "BI / Analytics",
+  autre: "Autre",
+};
 let offers = [];
 
 const $ = (id) => document.getElementById(id);
@@ -191,8 +197,9 @@ function card(o) {
       ${e.reason ? `<p class="reason">${esc(e.reason)}</p>` : ""}
       ${e.criteria ? `<div class="crit">
           <span>Stack <b>${e.criteria.stack}</b>/10</span>
-          <span>Rôle <b>${e.criteria.role}</b>/10</span>
-          <span>Domaine <b>${e.criteria.domain}</b>/10</span>
+          ${e.criteria.role_category
+            ? `<span>Rôle <b>${esc(ROLES[e.criteria.role_category] || e.criteria.role_category)}</b></span>`
+            : `<span>Rôle <b>${e.criteria.role}</b>/10</span><span>Domaine <b>${e.criteria.domain}</b>/10</span>`}
         </div>
         ${e.criteria.dealbreakers?.length ? `<div class="chips">${chips(e.criteria.dealbreakers, "bad")}</div>` : ""}` : ""}
       <details>

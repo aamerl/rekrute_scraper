@@ -3,10 +3,11 @@
 //   cargo run --release -- serve          → http://127.0.0.1:3000
 //   cargo run --release -- serve 8080     → autre port
 
-use crate::config::LocationConfig;
+use crate::ai;
+use crate::config::{LocationConfig, ScoringConfig};
+use crate::db::Db;
 use crate::location;
 use crate::models::{ApplicationStatus, JobOffer};
-use crate::storage;
 use axum::{
     extract::State,
     http::StatusCode,
@@ -16,15 +17,27 @@ use axum::{
 };
 use serde::Deserialize;
 use std::sync::Arc;
-use tokio::sync::Mutex;
 use tracing::{error, info};
 
+/// Paramètres du serveur web
+pub struct WebConfig {
+    pub db_file: String,
+    pub location: LocationConfig,
+    pub scoring: ScoringConfig,
+    pub min_score: u32,
+}
+
 #[derive(Clone)]
-struct AppState {
-    file: Arc<String>,
-    location: Arc<LocationConfig>,
-    /// Sérialise les écritures concurrentes sur le fichier JSON
-    write_lock: Arc<Mutex<()>>,
+struct AppState(Arc<WebConfig>);
+
+impl AppState {
+    /// Une connexion par requête : SQLite (WAL) gère les accès concurrents avec le scraper
+    fn db(&self) -> Result<Db, StatusCode> {
+        Db::open(&self.0.db_file).map_err(|e| {
+            error!("❌ Base inaccessible : {}", e);
+            StatusCode::INTERNAL_SERVER_ERROR
+        })
+    }
 }
 
 #[derive(Deserialize)]
@@ -33,12 +46,8 @@ struct StatusUpdate {
     status: ApplicationStatus,
 }
 
-pub async fn serve(file: String, location: LocationConfig, port: u16) {
-    let state = AppState {
-        file: Arc::new(file),
-        location: Arc::new(location),
-        write_lock: Arc::new(Mutex::new(())),
-    };
+pub async fn serve(config: WebConfig, port: u16) {
+    let state = AppState(Arc::new(config));
 
     let app = Router::new()
         .route("/", get(index))
@@ -65,28 +74,36 @@ async fn index() -> Html<&'static str> {
     Html(include_str!("../static/index.html"))
 }
 
-async fn list_offers(State(state): State<AppState>) -> Json<Vec<JobOffer>> {
-    let mut offers = storage::load(&state.file);
-    // Toujours refléter la config [location] actuelle
+async fn list_offers(State(state): State<AppState>) -> Result<Json<Vec<JobOffer>>, StatusCode> {
+    let mut offers = state.db()?.load_offers().map_err(|e| {
+        error!("❌ Lecture des offres impossible : {}", e);
+        StatusCode::INTERNAL_SERVER_ERROR
+    })?;
+    // Toujours refléter le barème [scoring] et la config [location] actuels
     for offer in &mut offers {
-        location::apply(offer, &state.location);
+        ai::apply_scoring(offer, &state.0.scoring, state.0.min_score);
+        location::apply(offer, &state.0.location);
     }
-    Json(offers)
+    Ok(Json(offers))
 }
 
 async fn update_status(
     State(state): State<AppState>,
     Json(update): Json<StatusUpdate>,
 ) -> StatusCode {
-    let _guard = state.write_lock.lock().await;
-    let mut offers = storage::load(&state.file);
-    match offers.iter_mut().find(|o| o.url == update.url) {
-        Some(offer) => {
-            offer.status = update.status;
-            info!("✏️  {:?} → {}", update.status, offer.title);
-            storage::save(&offers, &state.file);
+    let db = match state.db() {
+        Ok(db) => db,
+        Err(code) => return code,
+    };
+    match db.set_status(&update.url, update.status) {
+        Ok(true) => {
+            info!("✏️  {:?} → {}", update.status, update.url);
             StatusCode::NO_CONTENT
         }
-        None => StatusCode::NOT_FOUND,
+        Ok(false) => StatusCode::NOT_FOUND,
+        Err(e) => {
+            error!("❌ Mise à jour du statut impossible : {}", e);
+            StatusCode::INTERNAL_SERVER_ERROR
+        }
     }
 }

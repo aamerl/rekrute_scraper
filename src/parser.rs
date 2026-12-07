@@ -100,6 +100,8 @@ pub fn parse_offers(html: &str) -> Vec<JobOffer> {
             active: true,
             location_bonus: 0,
             location_label: String::new(),
+            first_seen: None,
+            last_seen: None,
         });
     }
 

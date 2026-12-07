@@ -10,6 +10,47 @@ pub struct Config {
     pub ai: AiConfig,
     #[serde(default)]
     pub location: LocationConfig,
+    #[serde(default)]
+    pub scoring: ScoringConfig,
+}
+
+/// Barème du score d'adéquation CV (recalculé à l'affichage : pas besoin de relancer l'IA)
+#[derive(Deserialize, Clone)]
+#[serde(default)]
+pub struct ScoringConfig {
+    pub stack_weight: f64,
+    pub role_weight: f64,
+    pub dealbreaker_penalty: u32,
+    pub dealbreaker_max_penalty: u32,
+    /// Points (0-10) par catégorie de rôle (voir ai::ROLE_CATEGORIES)
+    pub role_points: std::collections::HashMap<String, u32>,
+}
+
+impl Default for ScoringConfig {
+    fn default() -> Self {
+        let role_points = [
+            ("architecte_data", 10),
+            ("tech_lead_data", 10),
+            ("data_engineer", 9),
+            ("data_scientist", 6),
+            ("devops_cloud", 6),
+            ("dev_backend", 6),
+            ("tech_lead_autre", 5),
+            ("chef_de_projet", 4),
+            ("bi_analytics", 3),
+            ("autre", 1),
+        ]
+        .into_iter()
+        .map(|(k, v)| (k.to_string(), v))
+        .collect();
+        ScoringConfig {
+            stack_weight: 0.55,
+            role_weight: 0.45,
+            dealbreaker_penalty: 15,
+            dealbreaker_max_penalty: 45,
+            role_points,
+        }
+    }
 }
 
 /// Ajustement du score selon la localisation (ajouté au score d'adéquation du LLM)
@@ -45,6 +86,10 @@ impl Default for LocationConfig {
 
 #[derive(Deserialize)]
 pub struct ScraperConfig {
+    /// Base SQLite (offres, statuts, historique des évaluations)
+    #[serde(default = "default_db_file")]
+    pub db_file: String,
+    /// Ancien fichier JSON : importé au premier lancement, cible par défaut de `export`
     pub output_file: String,
     #[serde(default = "default_report_file")]
     pub report_file: String,
@@ -93,6 +138,9 @@ pub struct AiConfig {
     pub force_rescore: bool,
 }
 
+fn default_db_file() -> String {
+    "rekrute.db".into()
+}
 fn default_report_file() -> String {
     "shortlist.md".into()
 }

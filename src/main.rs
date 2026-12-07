@@ -1,6 +1,7 @@
 mod ai;
 mod client;
 mod config;
+mod db;
 mod filter;
 mod location;
 mod logger;
@@ -12,7 +13,7 @@ mod storage;
 mod web;
 
 use models::JobOffer;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 use std::time::Duration;
 use tracing::{error, info, warn};
 
@@ -24,19 +25,62 @@ async fn main() {
         Some(c) => c,
         None => return,
     };
-    // `cargo run -- serve [port]` → interface web au lieu du scraping
-    let args: Vec<String> = std::env::args().collect();
-    if args.get(1).map(String::as_str) == Some("serve") {
-        let port = args.get(2).and_then(|p| p.parse().ok()).unwrap_or(3000);
-        web::serve(config.scraper.output_file.clone(), config.location.clone(), port).await;
+
+    let mut db = match db::Db::open(&config.scraper.db_file) {
+        Ok(db) => db,
+        Err(e) => {
+            error!("❌ Impossible d'ouvrir la base {} : {}", config.scraper.db_file, e);
+            return;
+        }
+    };
+    // Premier lancement : reprise de l'ancien offers.json (statuts + évaluations)
+    if let Err(e) = db.import_json_if_empty(&config.scraper.output_file) {
+        error!("❌ Import de {} impossible : {}", config.scraper.output_file, e);
         return;
     }
 
+    let args: Vec<String> = std::env::args().collect();
+    match args.get(1).map(String::as_str) {
+        // `cargo run -- serve [port]` → interface web
+        Some("serve") => {
+            let port = args.get(2).and_then(|p| p.parse().ok()).unwrap_or(3000);
+            drop(db);
+            web::serve(web::WebConfig {
+                db_file: config.scraper.db_file.clone(),
+                location: config.location.clone(),
+                scoring: config.scoring.clone(),
+                min_score: config.ai.min_score,
+            }, port)
+            .await;
+            return;
+        }
+        // `cargo run -- export [fichier.json]` → export JSON de la base
+        Some("export") => {
+            let path = args.get(2).cloned().unwrap_or_else(|| config.scraper.output_file.clone());
+            match db.export_json(&path) {
+                Ok(n) => info!("📤 {} offres exportées dans {}", n, path),
+                Err(e) => error!("❌ Export impossible : {}", e),
+            }
+            return;
+        }
+        Some(other) => {
+            error!("❌ Commande inconnue '{}'. Commandes : (aucune) | serve [port] | export [fichier]", other);
+            return;
+        }
+        None => {}
+    }
+
+    if let Err(e) = run_scraper(&config, &db).await {
+        error!("❌ Erreur base de données : {}", e);
+    }
+}
+
+async fn run_scraper(config: &config::Config, db: &db::Db) -> db::Result<()> {
     let cv = match config.ai.cv_text() {
         Some(cv) => cv,
-        None => return,
+        None => return Ok(()),
     };
-    let cv_hash = ai::evaluation_hash(&cv, &config.ai);
+    let eval_hash = ai::evaluation_hash(&config.ai);
 
     let total_timer = stats::Timer::new();
 
@@ -44,15 +88,14 @@ async fn main() {
         Ok(c) => c,
         Err(e) => {
             error!("Erreur création client : {}", e);
-            return;
+            return Ok(());
         }
     };
     let delay = Duration::from_millis(config.scraper.delay_ms);
 
-    let old_offers = storage::load(&config.scraper.output_file);
-
     info!("🔍 Scraping rekrute.com (Maroc) — {} keywords", config.scraper.keywords.len());
 
+    let run_start = db.now()?;
     let scrape_timer = stats::Timer::new();
     let mut all_offers: Vec<JobOffer> = Vec::new();
 
@@ -75,14 +118,23 @@ async fn main() {
     let offers_dedup = all_offers.len();
     info!("📊 {} offres uniques", offers_dedup);
 
-    let mut matched = filter::filter_offers(all_offers, &config.filter);
+    let matched = filter::filter_offers(all_offers, &config.filter);
     let offers_matched = matched.len();
 
-    // Index des offres connues : on conserve évaluation + statut de candidature
-    let mut known: HashMap<String, JobOffer> = old_offers
-        .into_iter()
-        .map(|o| (o.url.clone(), o))
-        .collect();
+    // Enregistrer les offres vues ; les autres deviennent inactives (conservées pour l'historique)
+    let mut offers_new = 0;
+    for offer in &matched {
+        if db.upsert_seen(offer)? {
+            offers_new += 1;
+        }
+    }
+    // Si le scraping n'a rien renvoyé (site injoignable…), on ne désactive pas tout
+    if !matched.is_empty() {
+        let n = db.mark_unseen_inactive(&run_start)?;
+        if n > 0 {
+            info!("💤 {} offre(s) n'apparaissent plus → inactives", n);
+        }
+    }
 
     let ollama_ok = ai::is_available(&http_client, &config.ai).await;
     if !ollama_ok {
@@ -92,87 +144,67 @@ async fn main() {
         );
     }
 
+    // Offres à (ré)évaluer : jamais notées, ou notées avec un autre système de notation (modèle / méthode)
+    let mut to_score = Vec::new();
+    for offer in &matched {
+        let up_to_date = db.latest_eval_hash(&offer.url)?.as_deref() == Some(eval_hash.as_str());
+        if config.ai.force_rescore || !up_to_date {
+            to_score.push(offer);
+        }
+    }
+    info!("🧮 {} offre(s) à évaluer sur {}", to_score.len(), offers_matched);
+
     let ai_timer = stats::Timer::new();
-    let mut offers_new: usize = 0;
     let mut offers_scored: usize = 0;
-    let to_score = matched
-        .iter()
-        .filter(|o| {
-            config.ai.force_rescore
-                || !known.get(&o.url).is_some_and(|k| k.is_scored_with(&cv_hash))
-        })
-        .count();
 
-    for (idx, offer) in matched.iter_mut().enumerate() {
-        let previous = known.remove(&offer.url);
-        if previous.is_none() {
-            offers_new += 1;
-        }
+    if ollama_ok {
+        for (idx, offer) in to_score.iter().enumerate() {
+            info!("━━━ Scoring {}/{} ━━━", idx + 1, to_score.len());
+            info!("📌 {} | 🏢 {}", offer.title, offer.company);
 
-        // Reprendre ce qu'on sait déjà de l'offre
-        if let Some(prev) = &previous {
-            offer.status = prev.status;
-            offer.evaluation = prev.evaluation.clone();
-            offer.ai_score = prev.ai_score.clone();
-            offer.cv_hash = prev.cv_hash.clone();
-        }
-
-        let up_to_date = !config.ai.force_rescore && offer.is_scored_with(&cv_hash);
-        if up_to_date || !ollama_ok {
-            continue;
-        }
-
-        info!("━━━ Scoring {}/{} (offre {}/{}) ━━━", offers_scored + 1, to_score, idx + 1, offers_matched);
-        info!("📌 {} | 🏢 {}", offer.title, offer.company);
-
-        tokio::time::sleep(delay).await;
-        match client::fetch_page(&http_client, &offer.url).await {
-            Ok(detail_html) => {
-                let description = parser::parse_job_description(&detail_html);
-                if description.is_empty() {
-                    warn!("⚠️  Offre non notée (description introuvable) : {}", offer.url);
-                    continue;
+            // Description : en base si déjà récupérée, sinon téléchargée puis stockée
+            let description = match db.description(&offer.url)? {
+                Some(d) => d,
+                None => {
+                    tokio::time::sleep(delay).await;
+                    match client::fetch_page(&http_client, &offer.url).await {
+                        Ok(html) => {
+                            let d = parser::parse_job_description(&html);
+                            if !d.is_empty() {
+                                db.set_description(&offer.url, &d)?;
+                            }
+                            d
+                        }
+                        Err(e) => {
+                            warn!("⚠️  Impossible de charger le détail : {}", e);
+                            continue;
+                        }
+                    }
                 }
-                if let Some(eval) =
-                    ai::score_offer(&http_client, offer, &description, &cv, &config.ai).await
-                {
-                    offer.evaluation = Some(eval);
-                    offer.ai_score = None;
-                    offer.cv_hash = Some(cv_hash.clone());
-                    offers_scored += 1;
-                }
+            };
+            if description.is_empty() {
+                warn!("⚠️  Offre non notée (description introuvable) : {}", offer.url);
+                continue;
             }
-            Err(e) => warn!("⚠️  Impossible de charger le détail : {}", e),
+
+            if let Some(eval) =
+                ai::score_offer(&http_client, offer, &description, &cv, &config.ai, &config.scoring).await
+            {
+                // Enregistrée immédiatement : un arrêt en cours de route ne perd rien
+                db.save_evaluation(&offer.url, &config.ai.model, &eval_hash, &eval)?;
+                offers_scored += 1;
+            }
         }
     }
     let ai_secs = ai_timer.elapsed_secs();
 
-    // Les offres connues non retrouvées sont marquées inactives (mais conservées pour l'historique)
-    let mut all_known: Vec<JobOffer> = matched;
-    all_known.extend(known.into_values().map(|mut o| {
-        o.active = false;
-        o
-    }));
-    // Ajustement localisation (recalculé à chaque exécution, sans re-scoring IA)
-    for offer in &mut all_known {
+    // Shortlist à partir de l'état complet de la base
+    let mut offers = db.load_offers()?;
+    for offer in &mut offers {
+        ai::apply_scoring(offer, &config.scoring, config.ai.min_score);
         location::apply(offer, &config.location);
     }
-    all_known.sort_by(|a, b| b.active.cmp(&a.active).then(b.score().cmp(&a.score())));
-
-    // Reprendre les statuts modifiés (ex : via l'interface web) pendant l'exécution
-    let latest_status: HashMap<String, models::ApplicationStatus> =
-        storage::load(&config.scraper.output_file)
-            .into_iter()
-            .map(|o| (o.url, o.status))
-            .collect();
-    for offer in &mut all_known {
-        if let Some(status) = latest_status.get(&offer.url) {
-            offer.status = *status;
-        }
-    }
-
-    storage::save(&all_known, &config.scraper.output_file);
-    report::save(&all_known, config.ai.min_score, &config.scraper.report_file);
+    report::save(&offers, config.ai.min_score, &config.scraper.report_file);
 
     stats::print_summary(
         &total_timer,
@@ -184,4 +216,5 @@ async fn main() {
         offers_new,
         offers_scored,
     );
+    Ok(())
 }

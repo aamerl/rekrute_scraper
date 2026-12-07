@@ -43,8 +43,8 @@ pub fn build(offers: &[JobOffer], min_score: u32) -> String {
     );
     let _ = writeln!(
         md,
-        "> Pour suivre une candidature, passe le champ `status` de l'offre à \
-         `applied`, `interview`, `rejected` ou `ignored` dans le JSON : il est conservé entre les exécutions.\n"
+        "> Pour suivre une candidature : `cargo run --release -- serve` puis http://127.0.0.1:3000 \
+         (statut conservé dans la base entre les exécutions).\n"
     );
 
     let _ = writeln!(md, "| Score | Adéquation CV | Localisation | Poste | Entreprise | Expérience | Contrat | Statut |");
@@ -83,11 +83,18 @@ pub fn build(offers: &[JobOffer], min_score: u32) -> String {
             Some(e) => {
                 let _ = writeln!(md, "- **Pourquoi** : {}", e.reason);
                 if let Some(c) = &e.criteria {
-                    let _ = writeln!(
-                        md,
-                        "- **Critères** : stack {}/10 · rôle {}/10 · domaine {}/10",
-                        c.stack, c.role, c.domain
-                    );
+                    match &c.role_category {
+                        Some(role) => {
+                            let _ = writeln!(md, "- **Critères** : stack {}/10 · rôle : {}", c.stack, role);
+                        }
+                        None => {
+                            let _ = writeln!(
+                                md,
+                                "- **Critères** : stack {}/10 · rôle {}/10 · domaine {}/10",
+                                c.stack, c.role, c.domain
+                            );
+                        }
+                    }
                     if !c.dealbreakers.is_empty() {
                         let _ = writeln!(md, "- **⛔ Rédhibitoire** : {}", c.dealbreakers.join(", "));
                     }

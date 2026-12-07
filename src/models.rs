@@ -26,11 +26,17 @@ pub struct AiEvaluation {
     pub criteria: Option<Criteria>,
 }
 
-/// Notes par critère (0-10) données par le LLM ; le score final est calculé dans ai::compute_score
+/// Critères donnés par le LLM ; le score final est calculé dans ai::compute_score
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct Criteria {
     pub stack: u32,
+    /// Catégorie du poste (voir ai::ROLE_CATEGORIES) — convertie en points via [scoring.role_points]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub role_category: Option<String>,
+    /// Ancienne méthode (v2/v3) : notes rôle et domaine données directement par le LLM
+    #[serde(default)]
     pub role: u32,
+    #[serde(default)]
     pub domain: u32,
     #[serde(default)]
     pub dealbreakers: Vec<String>,
@@ -77,6 +83,11 @@ pub struct JobOffer {
     pub location_bonus: i32,
     #[serde(default)]
     pub location_label: String,
+    /// Dates (UTC) de première et dernière apparition dans les résultats rekrute
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub first_seen: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_seen: Option<String>,
 }
 
 fn default_true() -> bool {
@@ -98,11 +109,6 @@ impl JobOffer {
             Some(fit) => (fit as i32 + self.location_bonus).clamp(0, 100) as u32,
             None => 0,
         }
-    }
-
-    /// Vrai si l'offre a déjà été évaluée avec ce CV
-    pub fn is_scored_with(&self, cv_hash: &str) -> bool {
-        self.evaluation.is_some() && self.cv_hash.as_deref() == Some(cv_hash)
     }
 }
 
@@ -145,6 +151,5 @@ mod tests {
         assert_eq!(remote.score(), 100);
         assert_eq!(offer.status, ApplicationStatus::Todo);
         assert!(offer.active);
-        assert!(!offer.is_scored_with("abc"));
     }
 }

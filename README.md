@@ -10,9 +10,11 @@ Scraper d'offres d'emploi [rekrute.com](https://www.rekrute.com) (Maroc) avec sc
 - Détecte les nouvelles offres entre chaque exécution
 - Score chaque offre avec un LLM local (Ollama) en comparant avec le CV complet (`cv.txt`) :
   sortie JSON structurée (score, verdict GO / NO GO, compétences qui matchent / à préparer, raison, **accroche de candidature**)
-- Ré-évalue automatiquement les offres quand le CV change
+- Une offre déjà notée n'est jamais re-notée, sauf si le système de notation change (modèle ou méthode) ou avec `force_rescore = true`
 - Suit les candidatures (`status` : `todo`, `applied`, `interview`, `rejected`, `ignored`), conservé entre les exécutions
-- Sauvegarde les résultats dans un JSON trié par score et génère une **shortlist Markdown** (`shortlist.md`)
+- Stocke tout dans une base **SQLite** (`rekrute.db`) : offres, descriptions, statuts, historique des évaluations ;
+  chaque évaluation est enregistrée immédiatement (un arrêt en cours de route ne perd rien)
+- Génère une **shortlist Markdown** (`shortlist.md`) et sert une **interface web locale**
 - Affiche des métriques de performance (temps, RAM, réseau)
 
 ## Prérequis
@@ -55,7 +57,8 @@ Tout est dans `config.toml` :
 
 ```toml
 [scraper]
-output_file = "offers.json"
+db_file = "rekrute.db"              # base SQLite
+output_file = "offers.json"         # importé au 1er lancement ; cible de `export`
 report_file = "shortlist.md"
 delay_ms = 300                      # pause entre requêtes
 keywords = ["data+engineer", "architecte+data", "tech+lead"]
@@ -84,6 +87,38 @@ far_hybrid_penalty = -5
 far_onsite_penalty = -10
 ```
 
+[scoring]                           # barème, recalculé à l'affichage (pas besoin de relancer l'IA)
+stack_weight = 0.55                 # note IA : couverture des compétences exigées
+role_weight = 0.45                  # catégorie de poste choisie par l'IA → points
+dealbreaker_penalty = 15
+
+[scoring.role_points]
+architecte_data = 10
+data_engineer = 9
+chef_de_projet = 4
+# …
+```
+
+## Notation
+
+L'IA ne donne pas directement un score : elle liste les compétences exigées par l'offre, celles présentes ou
+absentes du CV, les points rédhibitoires, note la couverture de la stack (0-10) et classe le poste dans une
+catégorie (`architecte_data`, `data_engineer`, `chef_de_projet`…). Le score est calculé par le programme :
+
+```
+adéquation = (0.55 × stack + 0.45 × points du rôle) × 10 − 15 par rédhibitoire
+score final = adéquation + ajustement localisation
+```
+
+## Commandes
+
+```bash
+cargo run --release                       # scraping + évaluation + shortlist
+cargo run --release -- serve [port]       # interface web (http://127.0.0.1:3000)
+cargo run --release -- export [fichier]   # export JSON de la base
+sqlite3 rekrute.db                        # requêtes libres sur la base
+```
+
 ## Workflow de candidature
 
 1. `cargo run --release` → scrape, évalue et génère `offers.json` + `shortlist.md`
@@ -91,13 +126,14 @@ far_onsite_penalty = -10
    - offres triées par score, recherche, filtres (statut, score minimal, offres expirées)
    - détails de l'évaluation et accroche copiable en un clic
    - statut de candidature modifiable directement (enregistré dans `offers.json`)
-3. Les exécutions suivantes ne scorent que les nouvelles offres (ou toutes si `cv.txt` change)
+3. Les exécutions suivantes ne scorent que les nouvelles offres (ou toutes si le modèle / la méthode de notation change, ou avec `force_rescore = true`)
 
 ## Structure du projet
 
 ```
 src/
-├── main.rs        # Orchestration
+├── main.rs        # Orchestration + commandes
+├── db.rs          # Base SQLite
 ├── config.rs      # Chargement config.toml
 ├── client.rs      # HTTP + pagination
 ├── parser.rs      # HTML → offres
@@ -106,7 +142,7 @@ src/
 ├── location.rs    # Ajustement du score selon ville / télétravail
 ├── report.rs      # Shortlist Markdown
 ├── web.rs         # Interface web locale (axum)
-├── storage.rs     # Persistance JSON
+├── storage.rs     # Import / export JSON
 ├── stats.rs       # Métriques de performance
 └── logger.rs      # Logs (tracing)
 static/
